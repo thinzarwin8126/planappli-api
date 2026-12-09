@@ -111,10 +111,17 @@ data "aws_iam_policy_document" "github_assume" {
     condition {
       test     = "StringLike"
       variable = "token.actions.githubusercontent.com:sub"
-      values = [
-        "repo:${var.github_repo}:ref:refs/heads/main",
-        "repo:${var.github_repo}:environment:production",
-      ]
+      # GitHub は ID 付き形式（owner@ID/repo@ID）の sub を送ることがあるため、両方を許可する
+      values = concat(
+        [
+          "repo:${var.github_repo}:ref:refs/heads/main",
+          "repo:${var.github_repo}:environment:production",
+        ],
+        var.github_repo_with_ids == "" ? [] : [
+          "repo:${var.github_repo_with_ids}:ref:refs/heads/main",
+          "repo:${var.github_repo_with_ids}:environment:production",
+        ],
+      )
     }
   }
 }

@@ -101,3 +101,9 @@ variable "plans" {
   type        = string
   default     = "Light,Standard,Premium"
 }
+
+variable "github_repo_with_ids" {
+  description = "ID 付き形式（owner@OWNER_ID/repo@REPO_ID）。GitHub の OIDC sub がこの形式のときに設定する"
+  type        = string
+  default     = ""
+}
