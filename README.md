@@ -113,3 +113,4 @@ NAT Gateway（AZ ごと）、ALB、WAF は動かしている間ずっと課金�
 cd infra && terraform destroy
 ```
 
+
