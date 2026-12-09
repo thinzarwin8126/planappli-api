@@ -1,0 +1,13 @@
+# cp terraform.tfvars.example terraform.tfvars して編集
+github_repo = "your-github-name/plan-api"
+alert_email = "you@example.com"
+
+# 検証中のコスト削減（本番は false）
+single_nat_gateway = false
+
+# HTTPS を使う場合（Route 53 にドメインがあるとき）
+# domain_name    = "app.example.com"
+# hosted_zone_id = "Z0123456789ABCDEFGHIJ"
+
+# アカウントに GitHub OIDC プロバイダーが既にある場合
+# create_github_oidc_provider = false

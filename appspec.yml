@@ -1,0 +1,25 @@
+# CodeDeploy (EC2/On-premises, in-place) 用
+# ALB と連携しているので、各インスタンスは BlockTraffic → 以下のフック → AllowTraffic の順で 1 台ずつ更新される
+version: 0.0
+os: linux
+files:
+  - source: /
+    destination: /opt/plan-api/revision
+file_exists_behavior: OVERWRITE
+hooks:
+  ApplicationStop:
+    - location: scripts/deploy/stop.sh
+      timeout: 60
+      runas: root
+  AfterInstall:
+    - location: scripts/deploy/pull.sh
+      timeout: 300
+      runas: root
+  ApplicationStart:
+    - location: scripts/deploy/start.sh
+      timeout: 120
+      runas: root
+  ValidateService:
+    - location: scripts/deploy/validate.sh
+      timeout: 120
+      runas: root

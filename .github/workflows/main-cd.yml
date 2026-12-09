@@ -1,0 +1,103 @@
+# main へのマージで: テスト → ビルド（コミット SHA タグで ECR へ） → 承認 → CodeDeploy でローリングデプロイ
+name: main-cd
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      break_health:
+        description: "テスト No.12: /health が 500 を返す設定でデプロイし、自動ロールバックを確認する"
+        type: boolean
+        default: false
+
+permissions:
+  id-token: write   # OIDC で AWS に認証（アクセスキーは保存しない）
+  contents: read
+
+concurrency:
+  group: deploy-production
+  cancel-in-progress: false
+
+jobs:
+  test:
+    uses: ./.github/workflows/ci.yml
+
+  build:
+    needs: test
+    runs-on: ubuntu-latest
+    outputs:
+      image: ${{ steps.push.outputs.image }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ vars.AWS_ROLE_ARN }}
+          aws-region: ${{ vars.AWS_REGION }}
+
+      - uses: aws-actions/amazon-ecr-login@v2
+
+      - name: Build once, push with commit SHA
+        id: push
+        run: |
+          IMAGE="${{ vars.ECR_REPOSITORY_URI }}:${{ github.sha }}"
+          REPO_NAME="${{ vars.ECR_REPOSITORY_URI }}"; REPO_NAME="${REPO_NAME#*/}"
+          # タグは上書き禁止（IMMUTABLE）なので、再実行時は既存のイメージを使う
+          if aws ecr describe-images --repository-name "$REPO_NAME" --image-ids imageTag=${{ github.sha }} >/dev/null 2>&1; then
+            echo "image already exists: $IMAGE"
+          else
+            docker build -t "$IMAGE" .
+            docker push "$IMAGE"
+          fi
+          echo "image=$IMAGE" >> "$GITHUB_OUTPUT"
+
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    # Settings > Environments > production に Required reviewers を設定すると、ここで承認待ちになる
+    environment: production
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ vars.AWS_ROLE_ARN }}
+          aws-region: ${{ vars.AWS_REGION }}
+
+      - name: Package revision
+        run: |
+          mkdir -p revision/scripts
+          cp appspec.yml revision/
+          cp -r scripts/deploy revision/scripts/
+          cat > revision/release.env <<ENV
+          IMAGE_URI=${{ needs.build.outputs.image }}
+          APP_VERSION=${{ github.sha }}
+          AWS_REGION=${{ vars.AWS_REGION }}
+          PARAM_PREFIX=${{ vars.PARAM_PREFIX }}
+          LOG_GROUP=${{ vars.LOG_GROUP }}
+          BREAK_HEALTH=${{ inputs.break_health || false }}
+          ENV
+          sed -i 's/^[[:space:]]*//' revision/release.env
+          cd revision && zip -r ../revision.zip .
+
+      - name: Upload revision
+        run: aws s3 cp revision.zip "s3://${{ vars.ARTIFACT_BUCKET }}/revisions/${{ github.sha }}-${{ github.run_id }}-${{ github.run_attempt }}.zip"
+
+      - name: Deploy (rolling, one at a time)
+        run: |
+          DEPLOYMENT_ID=$(aws deploy create-deployment \
+            --application-name "${{ vars.CODEDEPLOY_APP }}" \
+            --deployment-group-name "${{ vars.CODEDEPLOY_GROUP }}" \
+            --s3-location "bucket=${{ vars.ARTIFACT_BUCKET }},key=revisions/${{ github.sha }}-${{ github.run_id }}-${{ github.run_attempt }}.zip,bundleType=zip" \
+            --description "${{ github.sha }}" \
+            --query deploymentId --output text)
+          echo "deployment: $DEPLOYMENT_ID"
+          echo "DEPLOYMENT_ID=$DEPLOYMENT_ID" >> "$GITHUB_ENV"
+          aws deploy wait deployment-successful --deployment-id "$DEPLOYMENT_ID"
+
+      - name: Show result on failure (auto rollback)
+        if: failure()
+        run: |
+          aws deploy get-deployment --deployment-id "$DEPLOYMENT_ID" \
+            --query 'deploymentInfo.{status:status,error:errorInformation,rollback:rollbackInfo}'

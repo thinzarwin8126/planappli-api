@@ -1,0 +1,15 @@
+#!/bin/bash
+# EC2 起動時の初期設定（Amazon Linux 2023）
+set -euxo pipefail
+
+dnf install -y docker ruby wget
+systemctl enable --now docker
+
+# CodeDeploy エージェント
+cd /tmp
+wget -q "https://aws-codedeploy-${region}.s3.${region}.amazonaws.com/latest/install"
+chmod +x ./install
+./install auto
+systemctl enable --now codedeploy-agent
+
+mkdir -p /opt/plan-api

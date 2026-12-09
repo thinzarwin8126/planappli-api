@@ -1,0 +1,61 @@
+# PR チェック: lint → 単体テスト → Docker 結合テスト → Terraform の検証
+# main-cd.yml からも呼ばれる（workflow_call）
+name: ci
+
+on:
+  pull_request:
+    branches: [main]
+  workflow_call:
+
+permissions:
+  contents: read
+
+jobs:
+  app:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install
+        run: pip install -r requirements-dev.txt
+
+      - name: Lint (ruff)
+        run: ruff check .
+
+      - name: Unit tests (pytest)
+        run: pytest -q tests/unit
+
+      - name: Build image
+        run: docker build -t plan-api:ci .
+
+      - name: Docker integration test
+        run: |
+          docker run -d --name it -p 8000:8000 plan-api:ci
+          for i in $(seq 1 30); do
+            curl -fsS http://localhost:8000/health && break
+            sleep 1
+          done
+          BASE_URL=http://localhost:8000 pytest -q tests/integration
+
+      - name: Container logs on failure
+        if: failure()
+        run: docker logs it || true
+
+  terraform:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: infra
+    steps:
+      - uses: actions/checkout@v4
+      - uses: hashicorp/setup-terraform@v3
+      - name: fmt
+        run: terraform fmt -check -recursive
+      - name: validate
+        run: |
+          terraform init -backend=false
+          terraform validate
